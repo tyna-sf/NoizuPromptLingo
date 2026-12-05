@@ -1,0 +1,381 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "npl-mcp.fullname" . }}
+  labels:
+    {{- include "npl-mcp.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicas }}
+  {{- end }}
+  {{- with .Values.deployment.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "npl-mcp.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "npl-mcp.selectorLabels" . | nindent 8 }}
+    spec:
+      imagePullSecrets:
+        - name: ops-registry-secret
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: backend
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
+          ports:
+            - name: mcp
+              containerPort: {{ .Values.backend.port }}
+              protocol: TCP
+          env:
+            - name: MIX_ENV
+              value: prod
+            - name: PHX_SERVER
+              value: "true"
+            - name: PORT
+              value: {{ .Values.backend.port | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: DATABASE_URL
+            {{- /* Shared pm_core — always-on mode (docs/pm-core-cutover.md).
+                   Renders nothing unless values define a pmCore stanza; the
+                   post-cutover image (sha-8f80d1f) no longer requires
+                   PM_CORE_DATABASE_URL. Restore path: set pmCore.secretName
+                   + pmCore.databaseUrlKey in values. */}}
+            {{- if .Values.pmCore }}
+            - name: PM_CORE_ENABLED
+              value: {{ if hasKey .Values.pmCore "enabled" }}{{ .Values.pmCore.enabled | quote }}{{ else }}"true"{{ end }}
+            {{- if and .Values.pmCore.secretName .Values.pmCore.databaseUrlKey }}
+            - name: PM_CORE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.pmCore.secretName | quote }}
+                  key: {{ .Values.pmCore.databaseUrlKey | quote }}
+            {{- end }}
+            {{- end }}
+            - name: SECRET_KEY_BASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: SECRET_KEY_BASE
+            - name: GUARDIAN_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: GUARDIAN_SECRET_KEY
+            # MCP OAuth AS (JWKS signing + issuer URL). Keys live in npl-mcp-secrets
+            # via Infisical /apps/npl-mcp (see .infisical-secrets.yaml id:npl-mcp).
+            # REQUIRED in prod: without a stable key the app regenerates its RSA
+            # signing key on every boot, silently invalidating every token it has
+            # ever minted -- that is true at a single replica too, so the pod now
+            # refuses to start rather than issue tokens that die on next restart.
+            # Value may be a raw PEM, a base64-encoded PEM, or a \n-escaped PEM.
+            - name: MCP_JWT_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: MCP_JWT_PRIVATE_KEY
+                  optional: true
+            # Retired signing keys (verification only), so rotating the active key
+            # does not invalidate tokens still inside their TTL.
+            - name: MCP_JWT_PREVIOUS_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: MCP_JWT_PREVIOUS_KEYS
+                  optional: true
+            # Leave UNSET so the kid is the key's RFC 7638 thumbprint: a key change
+            # then yields a new kid and stale tokens fail as :unknown_kid instead of
+            # as an opaque bad signature. Pin only to keep an already-published kid.
+            - name: MCP_JWT_KID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: MCP_JWT_KID
+                  optional: true
+            - name: MCP_ISSUER_URL
+              value: {{ ((.Values.backend.mcp).issuerUrl) | default (printf "https://%s" .Values.domain) | quote }}
+            - name: MCP_PDP_MODE
+              value: {{ ((.Values.backend.mcp).pdpMode) | default "local" | quote }}
+            - name: MCP_API_KEY_MINT_ENABLED
+              value: {{ ((.Values.backend.mcp).apiKeyMintEnabled) | default true | quote }}
+            - name: MCP_ELEVATION_ENABLED
+              value: {{ ((.Values.backend.mcp).elevationEnabled) | default true | quote }}
+            {{- if ((.Values.backend.mcp).spicedbHttpEndpoint) }}
+            - name: SPICEDB_HTTP_ENDPOINT
+              value: {{ .Values.backend.mcp.spicedbHttpEndpoint | quote }}
+            {{- end }}
+            {{- if ((.Values.backend.mcp).spicedbPresharedKeySecretKey) }}
+            - name: SPICEDB_PRESHARED_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: {{ .Values.backend.mcp.spicedbPresharedKeySecretKey | quote }}
+                  optional: true
+            {{- end }}
+            # Host/redirect targets — without PHX_HOST the backend defaults to
+            # example.com and the OIDC redirect_uri + SPA redirect break.
+            - name: PHX_HOST
+              value: {{ .Values.domain | quote }}
+            - name: FRONTEND_URL
+              value: "https://{{ .Values.domain }}"
+            # Authentik OIDC (SSOController :oidc_init / :oidc_callback). Reuses the
+            # AUTHENTIK_* secret values under the OIDC_* names runtime.exs expects.
+            - name: OIDC_ISSUER
+              value: {{ .Values.backend.oidc.issuer | quote }}
+            - name: OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: AUTHENTIK_CLIENT_ID
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: AUTHENTIK_CLIENT_SECRET
+            - name: OIDC_REDIRECT_URI
+              value: "https://{{ .Values.domain }}/auth/oidc/callback"
+            # Google + GitHub one-click SSO (SSOController :google_* / :github_*).
+            # Optional: pods boot fine before the secrets are populated — the
+            # providers (and their sign-in buttons, served via /api/v1/auth/config)
+            # simply stay hidden until the GOOGLE_*/GITHUB_* keys exist in
+            # npl-mcp-secrets (Infisical /apps/npl-mcp).
+            - name: GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: GOOGLE_CLIENT_ID
+                  optional: true
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: GOOGLE_CLIENT_SECRET
+                  optional: true
+            - name: GOOGLE_REDIRECT_URI
+              value: "https://{{ .Values.domain }}/auth/google/callback"
+            - name: GITHUB_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: GITHUB_CLIENT_ID
+                  optional: true
+            - name: GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: GITHUB_CLIENT_SECRET
+                  optional: true
+            - name: GITHUB_REDIRECT_URI
+              value: "https://{{ .Values.domain }}/auth/github/callback"
+            # --- Fixed-key auth (service-account callers) + LLM/web-research ---
+            # All optional: dark-launch safe. The app boots without them and
+            # degrades gracefully (no API-key auth, no Groq, no Jina search).
+            - name: NPL_SERVICE_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: NPL_SERVICE_API_KEYS
+                  optional: true
+            - name: NPL_SERVICE_USER_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: NPL_SERVICE_USER_ID
+                  optional: true
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: GROQ_API_KEY
+                  optional: true
+            - name: DASHSCOPE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: DASHSCOPE_API_KEY
+                  optional: true
+            - name: QWEN_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: QWEN_API_KEY
+                  optional: true
+            - name: QWEN_TOKEN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: QWEN_TOKEN_KEY
+                  optional: true
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: OPENROUTER_API_KEY
+                  optional: true
+            - name: JINA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: JINA_API_KEY
+                  optional: true
+            # --- TRP shared-key plane (W8, docs/api/shared-key-api.md) ---
+            # Optional: missing TRP_API_BASE_URL/TRP_SHARED_KEY is the
+            # pre-activation state — NoizuPromptLingua.TRP.Config gates at
+            # call time ({:error, :trp_not_configured}), never at boot.
+            - name: TRP_API_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: TRP_API_BASE_URL
+                  optional: true
+            - name: TRP_SHARED_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: TRP_SHARED_KEY
+                  optional: true
+            # Service identity for JWT-only TRP surfaces (org provisioning).
+            - name: TRP_SERVICE_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: TRP_SERVICE_EMAIL
+                  optional: true
+            - name: TRP_SERVICE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: TRP_SERVICE_PASSWORD
+                  optional: true
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.backend.probes.liveness.path }}
+              port: mcp
+            initialDelaySeconds: {{ .Values.backend.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.backend.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.backend.probes.readiness.path }}
+              port: mcp
+            initialDelaySeconds: {{ .Values.backend.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.backend.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.backend.probes.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.backend.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+
+        - name: frontend
+          image: "{{ .Values.frontend.image.repository }}:{{ .Values.frontend.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.frontend.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.frontend.port }}
+              protocol: TCP
+          env:
+            - name: BACKEND_URL
+              value: "http://localhost:{{ .Values.backend.port }}"
+            - name: AUTH_URL
+              value: "https://{{ .Values.domain }}"
+            - name: API_URL
+              value: "https://{{ .Values.domain }}"
+            - name: APP_URL
+              value: "https://{{ .Values.domain }}"
+            - name: COOKIE_DOMAIN
+              value: ".{{ .Values.domain }}"
+            - name: AUTH_TRUST_HOST
+              value: "true"
+            - name: AUTHENTIK_ISSUER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: AUTHENTIK_ISSUER
+                  optional: true
+            - name: AUTHENTIK_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: AUTHENTIK_CLIENT_ID
+                  optional: true
+            - name: AUTHENTIK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: AUTHENTIK_CLIENT_SECRET
+                  optional: true
+            - name: AUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: AUTH_SECRET
+                  optional: true
+            # --- TRP embed proxy (W7 v2: /app/[orgId]/trp-item, §9) ---
+            # The Next.js /api/trp-board route handler attaches the key
+            # server-side; missing values degrade to the empty-state embed.
+            - name: TRP_COMPONENT_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: TRP_COMPONENT_BASE_URL
+                  optional: true
+            - name: TRP_COMPONENT_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: TRP_COMPONENT_NAME
+                  optional: true
+            - name: TRP_EMBED_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.backend.env.secretName }}
+                  key: TRP_EMBED_API_KEY
+                  optional: true
+            # --- Client analytics ---
+            # docker-entrypoint.sh serialises these into /__env.js -> window.__ENV.
+            # Rendered only when set, so the default deploy ships no measurement
+            # id, no gtag bootstrap and no googletagmanager.com request.
+            {{- with (.Values.analytics | default dict) }}
+            {{- if (.ga | default dict).measurementId }}
+            - name: GA_MEASUREMENT_ID
+              value: {{ .ga.measurementId | quote }}
+            {{- end }}
+            {{- if (.posthog | default dict).key }}
+            - name: POSTHOG_KEY
+              value: {{ .posthog.key | quote }}
+            - name: POSTHOG_HOST
+              value: {{ .posthog.host | quote }}
+            {{- end }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.frontend.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.frontend.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.frontend.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.frontend.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.frontend.probes.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.frontend.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.frontend.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.frontend.probes.readiness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.frontend.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL

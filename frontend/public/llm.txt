@@ -1,0 +1,6 @@
+# Prompt Lingo
+
+Open prompt conventions + public MCP. https://promptlingo.dev
+Repo: https://github.com/noizu-labs-ml/NoizuPromptLingo
+`claude mcp add --transport http npl https://promptlingo.dev/mcp`
+See llms.txt for the full description.

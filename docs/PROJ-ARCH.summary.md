@@ -1,58 +1,33 @@
-# Project Architecture Summary
+# Architecture Summary — NoizuPromptLingo
+
+Condensed companion to [PROJ-ARCH.md](PROJ-ARCH.md).
 
 ## Overview
-NPL MCP is a Model Context Protocol server built on FastMCP 3.x (`>=3.0.0,<4.0.0`) using a two-tier tool pattern: 58 MCP-visible tools across 16 categories, 22 hidden tools callable via ToolCall. 80 total implemented tools. Every MCP-registered tool carries hierarchical `tags` and NPL-specific `meta` (`npl_category`, `npl_discoverable`) so 3.x-native clients can filter/group natively. FastAPI for routing (68 REST endpoints) with a pure-ASGI fallback middleware (SSE-safe), Next.js frontend, LiteLLM proxy for LLM-powered features, PostgreSQL for persistent storage. Companion `npl_persona` CLI package for offline persona simulation.
 
-## Components
-- **Launcher** (`launcher.py`): create_app() + create_asgi_app(), CLI, Uvicorn, pure-ASGI `FrontendFallbackMiddleware`
-- **REST API Router** (`api/router.py`): All `/api/*` HTTP endpoints (68 routes) — CRUD for tasks, artifacts, chat, sessions, instructions, projects, pipes, agents, skills, metrics, orchestration trigger
-- **Meta Tools** (`meta_tools/`): ToolSummary, ToolSearch, ToolDefinition, ToolHelp, ToolCall — discovery layer, catalog builder, stub catalog, `mcp_discoverable` helper decorator
-- **NPL Spec** (`convention_formatter.py`): NPLSpec tool — NPL definition generation from convention YAMLs
-- **Markdown** (`markdown/`): Converter, viewer, CSS/heading/xpath filters, image descriptions
-- **NPL Parser** (`npl/`): YAML loader, syntax parser, reference resolver
-- **PM Tools** (`pm_tools/`): PRD/story/persona access — DB-backed CRUD (13 hidden) + file-based stubs (8)
-- **Instructions** (`instructions/`): Versioned instruction CRUD + embeddings (3 registered + 3 hidden + POST /api/instructions)
-- **Tool Sessions** (`tool_sessions/`): Session tracking by (project, agent, task) triple (2 registered)
-- **Artifacts** (`artifacts/`): Versioned artifact CRUD + revision history + binary upload (GET/POST /api/artifacts*)
-- **Chat** (`chat/`): Chat rooms + messages REST CRUD (GET/POST /api/chat/rooms*)
-- **Work Sessions** (`sessions/`): Generic work-session lifecycle (GET/POST /api/work-sessions*)
-- **Tasks** (`tasks/`): Task CRUD + status transitions (GET/POST/PATCH /api/tasks*)
-- **Browser** (`browser/`): ToMarkdown, Ping, Download, Screenshot, Rest, Secret, Capture, Checkpoint, Diff, Interact, Report (6 hidden + 32 stubs)
-- **Agents** (`agents/`): Agent catalog — parses agent markdown frontmatter, list/get API
-- **Pipes** (`pipes/`): Inter-agent structured YAML messaging (input/output pipes, DB-backed)
-- **Skills** (`skills/`): Skill file validation + quality scoring
-- **Storage** (`storage/`): PostgreSQL async connection pool (asyncpg)
-- **Frontend** (`frontend/`): Next.js + Tailwind, static export to `web/static/`, hybrid REST/mock API facade (`lib/api/client.ts`)
-- **Persona CLI** (`npl_persona/`): Offline persona simulation, journal, knowledge, teams, templates (separate package)
-- Remaining stubs: executors, scripts
+Multi-tenant platform for AI agent harnesses + human supervisors ("tobor"). Three runtime containers: nginx → Phoenix backend (:4000) + Next.js frontend (:3000), sharing Postgres (PostGIS + pgvector) and Redis. Backend exposes a public NPL syntax MCP at `/mcp` (`NPLLoad`, `NPLSpec`, no auth). Agent-kit work servers live in a separate repo. Weaviate backs semantic search. A legacy Python MCP fleet (`src/npl_mcp`) remains for tooling (persona CLI, orchestration, browser tools).
+
+## Tenancy & auth
+
+Public MCP: no auth. Optional OAuth issues a site-approval token (`sub=site:npl`). Humans (conventions admin): Authentik OIDC → Guardian JWT.
+
+## Core components
+
+nginx (reverse proxy) · Phoenix backend (syntax MCP `/mcp`, public VFS `/vfs`, channels, Oban) · Next.js frontend (evangelist landing / conventions admin / showcase / keyboard) · Liquibase (canonical schema 000–085) · MCP catalog (root-only NPLLoad/NPLSpec; subdomain fleet definitions inherited — served by agent-kit-mcp) · public VFS (`_npl` corpus as browsable markdown via `mcp-mount`; local FUSE via `mcp-fuse`) · MCP toolsets/VFS (leftover admin surfaces: custom tool sets with profiles + consent elevation) · PBAC/Authz · NPL convention engine (YAML → NPLSpec/NPLLoad) · TRP client (PM source) · Python MCP fleet (FastMCP+FastAPI) · local-mcp (stdio, local-only tools) · browser-controller (Playwright relay) · remote-access-client (frpc tunnels) · helm charts (start-app scaffold, npl-mcp production) · agents//commands//design/ (non-runtime assets)
+
+## MCP servers
+
+Public root `/mcp` serves `NPLLoad` and `NPLSpec` only (no bearer required; optional OAuth site-approval token). Per-domain subdomains moved to agent-kit-mcp. Custom/set/mock gateways remain as leftover admin surfaces.
+
+## Key decisions
+
+Elixir/Phoenix platform core with per-domain contexts · syntax-only pivot (PR #63): public MCP = NPLLoad/NPLSpec, work fleet in agent-kit-mcp, corpus mounted as public VFS · multi-server MCP on host paths from one catalog (inherited) · DB-backed custom tool sets (leftover admin) · Liquibase owns DDL (Ecto migrations minimal) · open MCP endpoint; optional OAuth site-approval token, humans OIDC+Guardian · PBAC v2 with ToolGuard shadow mode · frontend API facade (mock/REST/hybrid swap) · NPL YAML conventions with layered pipeline + DSL · Python fleet kept for pipes/orchestration/persona tooling · TRP as PM source (cross-DB FKs dropped, changeset 078)
 
 ## Stack
-MCP protocol, FastMCP 3.x, FastAPI, Uvicorn, pure-ASGI middleware, SSE transport, PostgreSQL (asyncpg, port 5111), Liquibase migrations (17 changesets), LiteLLM proxy (port 4111), Next.js + Tailwind frontend
 
-## Infrastructure
-- NPL MCP Server: port 8765 (MCP SSE + web UI)
-- LiteLLM Proxy: port 4111 (LLM routing)
-- PostgreSQL: port 5111 (database `npl`)
-- Docker Compose for PostgreSQL, Liquibase for schema
+Next.js 16/React 19/Tailwind v4 · Phoenix 1.8/Elixir/Bandit/Guardian/Oban · FastMCP 3.x/FastAPI/asyncpg/uv · PostgreSQL/Redis/Weaviate · Liquibase + minimal Ecto · OpenTelemetry · nginx/Docker Compose/Helm/Infisical · Node companions (local-mcp, browser-controller, remote-access-client)
 
-## Key Design Decisions
-- FastMCP 3.x with custom catalog (hidden-but-callable has no native equivalent)
-- `mcp_discoverable` helper combines `@mcp.tool` + `@discoverable` with auto-populated tags/meta
-- Pure-ASGI fallback middleware (SSE-safe, replaces BaseHTTPMiddleware)
-- REST API (68 endpoints) parallel to MCP SSE — same DB, different access paths
-- Frontend API facade: pluggable hybrid/rest/mock impls
-- Agent pipes: inter-agent structured YAML messaging with upsert semantics and group targeting
-- NPL convention system: YAML source of truth → parse → resolve → layout pipeline with expression DSL
-- Liquibase manages all DB tables across 17 changesets
+## Running
 
-## Detailed References
-- `arch/rest-api.md` — Full REST endpoint reference (68 endpoints)
-- `arch/mcp-tools.md` — Complete per-tool reference (58 visible + 22 hidden)
-- `arch/npl-conventions.md` — Convention system architecture and expression DSL
-- `arch/agent-pipes.md` — Pipe messaging schema, targeting, and lifecycle
-- `reference/persona-cli.md` — Persona CLI package documentation
-- `arch/meta-tools.md` — Catalog architecture and LLM configuration
-- `arch/agent-orchestration.md` — TDD pipeline workflow details
+`make init` → `make build` → `make run` (prod-like, nginx 8080/8095) · `make run-dev` (hot reload) · `uv run npl-mcp` (Python server :8765, LiteLLM :4111) · sandbox image · `helm/npl-mcp` (tobor.locker) · Postgres :5111
 
-## Agent Orchestration
-30+ agents organized by role: TDD pipeline (idea-to-spec → prd-editor → tdd-tester → tdd-coder → tdd-debugger), taskers (haiku/fast/sonnet/opus/ultra), authoring (author, marketing-writer, technical-writer), analysis (winnower, gopher-scout, thinker, grader), persona (persona, persona-manager), coordination (project-coordinator, prd-manager), domain specialists (sql-architect, build-master, cpp-modernizer, perf-profiler, threat-modeler), and utilities (fim, templater, nimps). Inter-agent communication via pipes module. Companion `npl_persona` CLI for offline persona simulation.
+→ Detail: [arch/mcp-tools.md](arch/mcp-tools.md) · [arch/rest-api.md](arch/rest-api.md) · [arch/agent-orchestration.md](arch/agent-orchestration.md) · [arch/agent-pipes.md](arch/agent-pipes.md) · [arch/npl-conventions.md](arch/npl-conventions.md) · [PROJ-SCHEMA.md](PROJ-SCHEMA.md) · [PROJ-LAYOUT.md](PROJ-LAYOUT.md)

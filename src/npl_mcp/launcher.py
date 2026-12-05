@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 〚📁:𓕿𔇿𔃰𓥸〛 launcher :: Legacy standalone Python MCP entry: FastMCP + FastAPI/uvicorn server on :8765.
 """Launcher for the NPL MCP server.
 
 This is a minimal launcher that starts the FastMCP server directly with a Next.js frontend.
@@ -10,19 +11,26 @@ Usage:
     npl-mcp --host HOST      # Use custom host (default 127.0.0.1)
     npl-mcp --no-frontend    # Start server without frontend build
     npl-mcp --reload         # Auto-reload on file changes
+    npl-mcp --watch-frontend # Rebuild frontend on file changes
 """
 
 import datetime
+import logging
 import subprocess
 import sys
 from typing import Any, Optional
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastmcp import FastMCP
+
+from npl_mcp.structured_logging import (
+    configure_jsonl_logging,
+    subprocess_output_metadata,
+)
 
 # Module-level start time — captured once at import for uptime calculation.
 _STARTED_AT: datetime.datetime = datetime.datetime.now(datetime.timezone.utc)
@@ -34,6 +42,7 @@ PORT = "8765"
 REPO_ROOT = Path(__file__).parent.parent.parent
 FRONTEND_DIR = REPO_ROOT / "frontend"
 DIST_DIR = Path(__file__).parent.resolve() / "web" / "static"
+logger = logging.getLogger(__name__)
 
 
 def build_frontend() -> bool:
@@ -48,32 +57,125 @@ def build_frontend() -> bool:
 
     # Check if frontend directory exists
     if not FRONTEND_DIR.exists():
-        print("Warning: Frontend directory not found. Starting without frontend.")
+        logger.warning(
+            "Frontend directory not found; starting without frontend",
+            extra={
+                "event.name": "frontend.build_skipped",
+                "reason": "frontend_dir_missing",
+                "frontend.dir": str(FRONTEND_DIR),
+            },
+        )
         return False
 
-    print("Building Next.js frontend...")
+    logger.info(
+        "Building Next.js frontend",
+        extra={"event.name": "frontend.build_started"},
+    )
     try:
-        result = subprocess.run(
+        subprocess.run(
             ["npm", "run", "build"],
             cwd=str(FRONTEND_DIR),
             check=True,
             capture_output=True,
             text=True,
         )
-        print("Frontend build completed successfully.")
+        logger.info(
+            "Frontend build completed successfully",
+            extra={"event.name": "frontend.build_completed"},
+        )
         return True
     except subprocess.CalledProcessError as e:
-        print(f"Warning: Frontend build failed: {e}")
-        print("Starting server without frontend.")
-        if e.stdout:
-            print(f"stdout: {e.stdout}")
-        if e.stderr:
-            print(f"stderr: {e.stderr}")
+        logger.warning(
+            "Frontend build failed; continuing without frontend",
+            extra=dict(
+                subprocess_output_metadata(
+                    "frontend.build_failed",
+                    e,
+                    cwd=FRONTEND_DIR,
+                )
+            ),
+        )
         return False
     except FileNotFoundError:
-        print("Warning: npm not found. Skipping frontend build.")
-        print("To build frontend, install Node.js and run: cd frontend && npm install && npm run build")
+        logger.warning(
+            "npm not found; skipping frontend build",
+            extra={
+                "event.name": "frontend.build_skipped",
+                "reason": "npm_not_found",
+                "frontend.dir": str(FRONTEND_DIR),
+            },
+        )
         return False
+
+
+def start_frontend_watcher() -> None:
+    """Watch frontend/ for changes and rebuild the static export in a background thread."""
+    import threading
+    import time
+
+    WATCH_EXTENSIONS = {".tsx", ".ts", ".css", ".scss", ".json", ".js", ".jsx"}
+    DEBOUNCE_SECONDS = 2.0
+
+    def _rebuild_loop() -> None:
+        from watchfiles import watch
+
+        logger.info(
+            "Watching frontend for changes",
+            extra={
+                "event.name": "frontend.watch_started",
+                "frontend.dir": str(FRONTEND_DIR),
+            },
+        )
+        last_build = 0.0
+        for changes in watch(
+            FRONTEND_DIR,
+            watch_filter=lambda change, path: (
+                Path(path).suffix in WATCH_EXTENSIONS
+                and "node_modules" not in path
+                and ".next" not in path
+            ),
+        ):
+            now = time.monotonic()
+            if now - last_build < DEBOUNCE_SECONDS:
+                continue
+            changed_files = [p for _, p in changes]
+            short = [str(Path(p).relative_to(FRONTEND_DIR)) for p in changed_files[:5]]
+            logger.info(
+                "Frontend changes detected; rebuilding",
+                extra={
+                    "event.name": "frontend.watch_changed",
+                    "changed_files.count": len(changed_files),
+                    "changed_files.sample": short,
+                    "changed_files.truncated": len(changed_files) > 5,
+                },
+            )
+            try:
+                subprocess.run(
+                    ["npm", "run", "build"],
+                    cwd=str(FRONTEND_DIR),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                last_build = time.monotonic()
+                logger.info(
+                    "Frontend rebuild completed",
+                    extra={"event.name": "frontend.watch_build_completed"},
+                )
+            except subprocess.CalledProcessError as e:
+                logger.warning(
+                    "Frontend rebuild failed",
+                    extra=dict(
+                        subprocess_output_metadata(
+                            "frontend.watch_build_failed",
+                            e,
+                            cwd=FRONTEND_DIR,
+                        )
+                    ),
+                )
+
+    t = threading.Thread(target=_rebuild_loop, daemon=True, name="frontend-watcher")
+    t.start()
 
 
 def create_app() -> "FastMCP":
@@ -1142,10 +1244,11 @@ def create_app() -> "FastMCP":
         room_id: int,
         content: str,
         author: Optional[str] = None,
+        persona: Optional[str] = None,
     ) -> dict:
         """Post a message to a chat room."""
         from npl_mcp.chat.chat import message_create
-        return await message_create(room_id=room_id, content=content, author=author)
+        return await message_create(room_id=room_id, content=content, author=persona or author)
 
     # ------------------------------------------------------------------
     # Chat enhanced tools (9 MCP-visible)
@@ -2003,9 +2106,12 @@ def create_asgi_app() -> FastAPI:
     """
     mcp = create_app()
     mcp_sse_app = mcp.http_app(path="/", transport="sse")
+    mcp_streamable_app = mcp.http_app(path="/", transport="streamable-http")
 
-    api = FastAPI(title="NPL MCP Server")
+    api = FastAPI(title="NPL MCP Server", lifespan=mcp_streamable_app.lifespan, redirect_slashes=False)
+    api.add_middleware(MountPathNormalizerMiddleware)
     api.mount("/sse", mcp_sse_app)
+    api.mount("/mcp", mcp_streamable_app)
 
     # Mount read-only REST API router
     from npl_mcp.api.router import router as api_router
@@ -2021,6 +2127,27 @@ def create_asgi_app() -> FastAPI:
         serve_fallback(api)
 
     return api
+
+
+class MountPathNormalizerMiddleware:
+    """Fix Starlette Mount trailing-slash routing gap.
+
+    Starlette's Mount("/mcp") strips the prefix and passes path="" to the
+    sub-app for requests to exactly "/mcp" (no trailing slash).  The sub-app's
+    Route at "/" compiles to regex ^/$ which does NOT match "".  Adding "/" here
+    before routing reaches the mounts makes "/mcp" and "/sse" behave the same
+    as "/mcp/" and "/sse/".
+    """
+
+    _MOUNT_ROOTS: frozenset = frozenset({"/sse", "/mcp"})
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") == "http" and scope.get("path") in self._MOUNT_ROOTS:
+            scope = {**scope, "path": scope["path"] + "/"}
+        await self.app(scope, receive, send)
 
 
 class FrontendFallbackMiddleware:
@@ -2099,6 +2226,7 @@ def main() -> None:
     """Main entry point."""
     global HOST, PORT
 
+    configure_jsonl_logging()
     args = sys.argv[1:]
 
     if "--help" in args or "-h" in args:
@@ -2108,9 +2236,18 @@ def main() -> None:
     if "--status" in args:
         import httpx
         try:
-            resp = httpx.get(f"http://{HOST}:{PORT}/", timeout=1.0)
+            httpx.get(f"http://{HOST}:{PORT}/", timeout=1.0)
             print(f"Server running at http://{HOST}:{PORT}")
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Server status check failed",
+                extra={
+                    "event.name": "server.status_unreachable",
+                    "server.host": HOST,
+                    "server.port": PORT,
+                    "error.type": type(exc).__name__,
+                },
+            )
             print("Server not running")
         return
 
@@ -2124,15 +2261,17 @@ def main() -> None:
         elif args[i] == "--host" and i + 1 < len(args):
             HOST = args[i + 1]
             i += 2
-        elif args[i] in ("--no-frontend", "--reload"):
+        elif args[i] in ("--no-frontend", "--reload", "--watch-frontend"):
             i += 1
         else:
             i += 1
 
     # Build frontend unless explicitly disabled
-    frontend_built = False
     if not no_frontend:
-        frontend_built = build_frontend()
+        build_frontend()
+
+    if "--watch-frontend" in args and not no_frontend and FRONTEND_DIR.exists():
+        start_frontend_watcher()
 
     reload = "--reload" in args
 
@@ -2145,10 +2284,11 @@ def main() -> None:
             port=int(PORT),
             reload=True,
             reload_dirs=[str(Path(__file__).parent)],
+            log_config=None,
         )
     else:
         api = create_asgi_app()
-        uvicorn.run(api, host=HOST, port=int(PORT))
+        uvicorn.run(api, host=HOST, port=int(PORT), log_config=None)
 
 
 def serve_fallback(api: FastAPI) -> None:

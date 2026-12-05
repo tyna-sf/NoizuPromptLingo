@@ -1,0 +1,138 @@
+"use client";
+
+import Link from "next/link";
+import { Menu, MenuButton, MenuItems, MenuItem } from "@headlessui/react";
+import { Bars3Icon, MoonIcon, SunIcon } from "@heroicons/react/24/outline";
+import { useEffect, useState } from "react";
+import { useAuth } from "@/context/auth";
+import { useSidebar } from "@/context/sidebar";
+import { MobileNav } from "@/components/mobile-nav";
+import { OrgSelect, ProjectSelect } from "@/components/scope-select";
+import { ToborAuthTriggers } from "@/components/tobor-auth";
+
+type ColorMode = "light" | "dark";
+
+const COLOR_MODE_KEY = "color-mode";
+
+function AppearanceToggle() {
+  const [mode, setMode] = useState<ColorMode>("dark");
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    const stored = localStorage.getItem(COLOR_MODE_KEY);
+    const resolved: ColorMode = stored === "light" || stored === "dark" ? stored : "dark";
+    setMode(resolved);
+    document.documentElement.classList.toggle("dark", resolved === "dark");
+    document.documentElement.style.colorScheme = resolved;
+    setMounted(true);
+  }, []);
+
+  function toggleAppearance() {
+    const next: ColorMode = mode === "dark" ? "light" : "dark";
+    setMode(next);
+    document.documentElement.classList.toggle("dark", next === "dark");
+    document.documentElement.style.colorScheme = next;
+    localStorage.setItem(COLOR_MODE_KEY, next);
+  }
+
+  const nextMode = mode === "dark" ? "light" : "dark";
+  const label = mounted ? (mode === "dark" ? "Dark" : "Light") : "Dark";
+
+  return (
+    <button
+      type="button"
+      className="appearance-toggle"
+      onClick={toggleAppearance}
+      aria-label={`Switch to ${nextMode} appearance`}
+      aria-pressed={mounted && mode === "dark"}
+      title={`Appearance: ${label}`}
+    >
+      {mode === "dark" ? (
+        <MoonIcon className="appearance-toggle__icon" aria-hidden="true" />
+      ) : (
+        <SunIcon className="appearance-toggle__icon" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
+export function Navbar() {
+  const { user, loading, logout } = useAuth();
+  const { toggle } = useSidebar();
+  const displayName = user ? user.user_name || user.handle || user.email : "";
+  const isAdmin = user?.role === "admin" || user?.role === "owner";
+
+  return (
+    <nav className="sg-navbar">
+      <div className="sg-navbar__inner">
+        <div className="sg-navbar__left">
+          {user && (
+            <button
+              type="button"
+              className="sg-navbar__burger nav-rail-trigger"
+              onClick={toggle}
+              aria-label="Toggle sidebar"
+              title="Toggle sidebar"
+            >
+              <Bars3Icon />
+            </button>
+          )}
+          <div className="sg-navbar__brand tl-brand">
+            {user && (
+              <div className="sg-navbar__scope">
+                <OrgSelect />
+                <span className="sg-navbar__scope-sep" aria-hidden="true">/</span>
+                <ProjectSelect />
+              </div>
+            )}
+            {!user && (
+              <svg className="tl-brand__mark" width="26" height="26" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M8 24V8h10" stroke="var(--text)" strokeWidth="2.4" strokeLinecap="square" />
+                <path d="M24 8v16H14" stroke="var(--red, #c23b22)" strokeWidth="2.4" strokeLinecap="square" />
+              </svg>
+            )}
+            <Link href="/" className="tl-brand__name">Noizu Prompt Lingo</Link>
+            <span className="tl-brand__badge">NPL</span>
+          </div>
+        </div>
+        <div className="sg-navbar__links">
+          {loading ? null : user ? (
+            <>
+              <MobileNav />
+              <AppearanceToggle />
+              <Menu>
+                <MenuButton className="menu-btn sg-navbar__user">{displayName}</MenuButton>
+                <MenuItems anchor="bottom end" className="menu-items">
+                  <MenuItem as={Link} href="/app/profile" className="menu-item">
+                    Edit profile
+                  </MenuItem>
+                  {isAdmin && (
+                    <MenuItem as={Link} href="/app/admin/users" className="menu-item">
+                      Admin
+                    </MenuItem>
+                  )}
+                  {isAdmin && (
+                    <MenuItem as={Link} href="/app/admin/github" className="menu-item">
+                      GitHub
+                    </MenuItem>
+                  )}
+                  <div className="menu-sep" />
+                  <MenuItem as="button" onClick={logout} className="menu-item">
+                    Log out
+                  </MenuItem>
+                </MenuItems>
+              </Menu>
+            </>
+          ) : (
+            <>
+              <ToborAuthTriggers />
+              <a href="/#pricing" className="sg-btn sg-btn--primary sg-btn--sm" data-cy="nav-get-access">
+                Get access
+              </a>
+            </>
+          )}
+        </div>
+      </div>
+    </nav>
+  );
+}

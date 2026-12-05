@@ -1,455 +1,269 @@
-# Project Schema
+# Project Schema — NoizuPromptLingo (NPL)
 
-## Overview
+Persistence reference for the whole project. NPL has **two separate PostgreSQL schemas** plus auxiliary stores:
 
-NPL MCP uses PostgreSQL (asyncpg) with Liquibase YAML changelogs for migrations. The schema covers six domains: NPL content storage with vector search, credential management, agent session tracking, versioned instruction documents with multi-facet embeddings, project scoping, and project management (personas/stories).
+| Store | Owner | Migrations | Docs |
+|-------|-------|-----------|------|
+| Backend DB | Elixir Phoenix API (`:noizu_prompt_lingua`) | `backend/db/changelog/` (Liquibase 000–085) + minimal Ecto migrations | [schema/backend-domains.md](schema/backend-domains.md), [schema/core-identity.md](schema/core-identity.md) |
+| Python MCP DB | `src/npl_mcp` (asyncpg) | `liquibase/changelogs/` (changesets 001–019 + 089–090) | [schema/instructions.md](schema/instructions.md), [schema/npl-content.md](schema/npl-content.md), [schema/project-management.md](schema/project-management.md) |
+| Redis | Backend cache/PubSub | — | [schema/config-artifacts.md](schema/config-artifacts.md) |
+| Weaviate (optional) | Memory embeddings (`NplMemory` class) | — | [schema/config-artifacts.md](schema/config-artifacts.md) |
 
-**Database**: `localhost:5111/npl` | **Driver**: asyncpg | **Migrations**: `liquibase/changelogs/` | **Tables**: 11 | **Changesets**: 16
+Non-SQL persistence/config artifacts (env files, runtime config, Helm values, file formats): [schema/config-artifacts.md](schema/config-artifacts.md).
 
-## Entity Relationship Diagram
+The PM domain tables (`npl_projects`, personas, stories) on the Python side are being superseded by TRP (therobotplans) as the PM source — changeset 078 dropped backend cross-DB FKs; the Python tables remain for legacy tooling.
 
-### Mermaid
+## Extensions
+
+Both DBs base on: `citext`, `uuid-ossp`, `postgis`, `vector` (pgvector), `cube`, `pg_trgm`, `earthdistance`.
+
+## Enum Types (backend DB)
+
+| Enum | Values |
+|------|--------|
+| `status_enum` | active, disabled, suspended, deleted, other |
+| `user_status_enum` | active, unverified, waitlist, suspended, deleted, other |
+| `credential_status_enum` | active, disabled, suspended, deleted, other |
+| `session_status_enum` | active, revoked, disabled, suspended, deleted, other |
+| `media_type_enum` | image, video, audio, document, other |
+| `file_type_enum` | jpg, jpeg, png, gif, webp, svg, bmp, ico, tiff, mp4, avi, mov, webm, mp3, wav, ogg, pdf, doc, other |
+| `owner_type_enum` | user, organization, other |
+| `credential_type_enum` | login, oauth, smart_link, other |
+| `device_type_enum` | web, ios, android, other |
+| + memory/PBAC enums | changesets 013, 045 (see [schema/backend-domains.md](schema/backend-domains.md)) |
+
+## ERD — Backend core identity (Mermaid)
 
 ```mermaid
 erDiagram
-    npl_projects ||--o{ npl_tool_sessions : "scopes"
-    npl_tool_sessions ||--o{ npl_tool_sessions : "parent"
-    npl_tool_sessions ||--o{ npl_instructions : "session"
-    npl_instructions ||--o{ npl_instruction_versions : "has versions"
-    npl_instructions ||--o{ npl_instruction_embeddings : "has embeddings"
-    npl_projects ||--o{ npl_user_personas : "has personas"
-    npl_projects ||--o{ npl_user_stories : "has stories"
+    users ||--o| versioned_names : "name_id"
+    users ||--o| versioned_descriptions : "description_id"
+    users ||--o{ user_credentials : "has many"
+    users ||--o{ user_sessions : "has many"
+    users ||--o{ user_media : "has many"
+    users ||--o{ memberships : "belongs to orgs (legacy, PBAC superseded)"
+    users ||--o{ invite_tokens : "creates"
 
-    npl_metadata {
-        VARCHAR_64 id PK
-        JSONB value
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-    }
-
-    npl_component {
-        VARCHAR_128 id PK
-        VARCHAR_32 version
-        VARCHAR_128 section
-        VARCHAR_64 file
-        CHAR_64 digest
-        JSONB value
-        vector_1536 search
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-        TIMESTAMP deleted_at
-    }
-
-    npl_sections {
-        VARCHAR_128 id PK
-        VARCHAR_128 name
-        VARCHAR_32 version
-        JSONB files
-        CHAR_64 digest
-        JSONB value
-        vector_1536 search
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-        TIMESTAMP deleted_at
-    }
-
-    npl_concepts {
-        VARCHAR_128 id PK
-        VARCHAR_128 name
-        VARCHAR_32 version
-        VARCHAR_64 file
-        CHAR_64 digest
-        JSONB value
-        vector_1536 search
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-        TIMESTAMP deleted_at
-    }
-
-    npl_secrets {
-        VARCHAR_128 name PK
-        TEXT value
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-    }
-
-    npl_projects {
-        UUID id PK
-        VARCHAR_256 name
-        TEXT title
-        TEXT description
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-        TIMESTAMP deleted_at
-    }
-
-    npl_tool_sessions {
-        UUID id PK
-        UUID project_id FK
-        UUID parent_id FK
-        VARCHAR_256 agent
-        TEXT brief
-        VARCHAR_512 task
-        TEXT notes
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-    }
-
-    npl_instructions {
-        UUID id PK
-        UUID session_id FK
-        VARCHAR_512 title
-        TEXT description
-        TEXT_ARRAY tags
-        INTEGER active_version
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-    }
-
-    npl_instruction_versions {
-        UUID id PK
-        UUID instruction_id FK
-        INTEGER version
-        TEXT body
-        TEXT change_note
-        TIMESTAMP created_at
-    }
-
-    npl_instruction_embeddings {
-        UUID id PK
-        UUID instruction_id FK
-        TEXT label
-        vector_1536 embedding
-        TIMESTAMP created_at
-    }
-
-    npl_user_personas {
-        UUID id PK
-        UUID project_id FK
-        VARCHAR_255 name
-        VARCHAR_255 role
-        TEXT description
-        TEXT goals
-        TEXT pain_points
-        TEXT behaviors
-        TEXT physical_description
-        TEXT persona_image
-        JSONB demographics
-        UUID created_by
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-        TIMESTAMP deleted_at
-    }
-
-    npl_user_stories {
-        UUID id PK
-        UUID project_id FK
-        UUID_ARRAY persona_ids
-        VARCHAR_500 title
-        TEXT story_text
-        TEXT description
-        VARCHAR_20 priority
-        VARCHAR_30 status
-        INTEGER story_points
-        JSONB acceptance_criteria
-        TEXT_ARRAY tags
-        UUID created_by
-        TIMESTAMP created_at
-        TIMESTAMP updated_at
-        TIMESTAMP deleted_at
-    }
+    user_credentials }o--|| auth_providers : "uses"
+    user_credentials ||--o{ user_sessions : "creates"
+    user_media }o--|| media : "references"
+    organizations ||--o{ memberships : "has members"
+    organizations ||--o{ invite_tokens : "scoped to"
 ```
 
-### PlantUML
+Full column details for these tables: [schema/core-identity.md](schema/core-identity.md). Domain relationships (projects → tickets/boards/chat/personas/memories, org → MCP keys/scopes/oauth clients) are indexed in [schema/backend-domains.md](schema/backend-domains.md).
+
+## ERD — Backend core identity (PlantUML)
 
 ```plantuml
 @startuml
+!define TABLE(name) entity name <<(T,#FFAAAA)>>
 skinparam linetype ortho
 
-package "NPL Content" {
-  entity npl_metadata {
-    * id : VARCHAR(64) <<PK>>
+package "Versioned Entities" {
+  TABLE(versioned_strings) {
+    * id : UUID <<PK>>
     --
-    * value : JSONB
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
+    content : TEXT
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
   }
-
-  entity npl_component {
-    * id : VARCHAR(128) <<PK>>
+  TABLE(versioned_names) {
+    * id : UUID <<PK>>
     --
-    * version : VARCHAR(32)
-    * section : VARCHAR(128)
-    * file : VARCHAR(64)
-    * digest : CHAR(64)
-    * value : JSONB
-    search : vector(1536)
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
-    deleted_at : TIMESTAMP
+    first : VARCHAR(255)
+    middle : TEXT[]
+    last : VARCHAR(255)
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
   }
-
-  entity npl_sections {
-    * id : VARCHAR(128) <<PK>>
+  TABLE(versioned_descriptions) {
+    * id : UUID <<PK>>
     --
-    * name : VARCHAR(128)
-    * version : VARCHAR(32)
-    * files : JSONB
-    * digest : CHAR(64)
-    * value : JSONB
-    search : vector(1536)
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
-    deleted_at : TIMESTAMP
-  }
-
-  entity npl_concepts {
-    * id : VARCHAR(128) <<PK>>
-    --
-    * name : VARCHAR(128)
-    * version : VARCHAR(32)
-    * file : VARCHAR(64)
-    * digest : CHAR(64)
-    * value : JSONB
-    search : vector(1536)
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
-    deleted_at : TIMESTAMP
+    title : VARCHAR(255)
+    body : TEXT
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
   }
 }
 
-package "Credentials" {
-  entity npl_secrets {
-    * name : VARCHAR(128) <<PK>>
+package "Auth + Media" {
+  TABLE(auth_providers) {
+    * id : UUID <<PK>>
     --
-    * value : TEXT
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
+    title : VARCHAR(255)
+    settings : TEXT
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+  TABLE(media) {
+    * id : UUID <<PK>>
+    --
+    * media_type : media_type_enum
+    * file_type : file_type_enum
+    file : VARCHAR(512)
+    flagged : BOOLEAN
+    settings : JSONB
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
   }
 }
 
-package "Projects" {
-  entity npl_projects {
+package "Users" {
+  TABLE(users) {
     * id : UUID <<PK>>
     --
-    * name : VARCHAR(256) <<UNIQUE>>
-    title : TEXT
-    description : TEXT
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
-    deleted_at : TIMESTAMP
+    user_name : CITEXT <<UNIQUE>>
+    handle : CITEXT <<UNIQUE>>
+    name_id : UUID <<FK>>
+    description_id : UUID <<FK>>
+    * email : CITEXT <<UNIQUE>>
+    hashed_password : VARCHAR(255)
+    * status : user_status_enum
+    verified : BOOLEAN
+    flagged : BOOLEAN
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+  TABLE(user_media) {
+    * id : UUID <<PK>>
+    --
+    * user_id : UUID <<FK>>
+    * media_id : UUID <<FK>>
+    description_id : UUID <<FK>>
+    media_type : media_type_enum
+    settings : JSONB
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+  TABLE(user_credentials) {
+    * id : UUID <<PK>>
+    --
+    * user_id : UUID <<FK>>
+    * auth_provider_id : UUID <<FK>>
+    description_id : UUID <<FK>>
+    * status : credential_status_enum
+    settings : JSONB
+    state : JSONB
+    fingerprint : VARCHAR(255)
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+  TABLE(user_sessions) {
+    * id : UUID <<PK>>
+    --
+    * user_id : UUID <<FK>>
+    credential_id : UUID <<FK>>
+    * status : session_status_enum
+    details : JSONB
+    deleted_at : TIMESTAMPTZ
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
   }
 }
 
-package "Sessions" {
-  entity npl_tool_sessions {
+package "Organizations" {
+  TABLE(organizations) {
     * id : UUID <<PK>>
     --
-    * project_id : UUID <<FK>>
-    parent_id : UUID <<FK>>
-    * agent : VARCHAR(256)
-    * brief : TEXT
-    * task : VARCHAR(512)
-    notes : TEXT
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
-  }
-}
-
-package "Instructions" {
-  entity npl_instructions {
-    * id : UUID <<PK>>
-    --
-    session_id : UUID <<FK>>
-    * title : VARCHAR(512)
-    description : TEXT
-    tags : TEXT[]
-    * active_version : INTEGER
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
-  }
-
-  entity npl_instruction_versions {
-    * id : UUID <<PK>>
-    --
-    * instruction_id : UUID <<FK>>
-    * version : INTEGER
-    * body : TEXT
-    change_note : TEXT
-    * created_at : TIMESTAMP
-  }
-
-  entity npl_instruction_embeddings {
-    * id : UUID <<PK>>
-    --
-    * instruction_id : UUID <<FK>>
-    * label : TEXT
-    * embedding : vector(1536)
-    * created_at : TIMESTAMP
-  }
-}
-
-package "Project Management" {
-  entity npl_user_personas {
-    * id : UUID <<PK>>
-    --
-    * project_id : UUID <<FK>>
+    * slug : CITEXT <<UNIQUE>>
     * name : VARCHAR(255)
-    role : VARCHAR(255)
-    description : TEXT
-    goals : TEXT
-    pain_points : TEXT
-    behaviors : TEXT
-    physical_description : TEXT
-    persona_image : TEXT
-    demographics : JSONB
-    created_by : UUID
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
-    deleted_at : TIMESTAMP
+    settings : JSONB
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
   }
-
-  entity npl_user_stories {
+  TABLE(memberships) {
     * id : UUID <<PK>>
     --
-    * project_id : UUID <<FK>>
-    persona_ids : UUID[]
-    * title : VARCHAR(500)
-    story_text : TEXT
-    description : TEXT
-    priority : VARCHAR(20)
-    * status : VARCHAR(30)
-    story_points : INTEGER
-    acceptance_criteria : JSONB
-    tags : TEXT[]
-    created_by : UUID
-    * created_at : TIMESTAMP
-    * updated_at : TIMESTAMP
-    deleted_at : TIMESTAMP
+    * organization_id : UUID <<FK>>
+    * user_id : UUID <<FK>>
+    * role : VARCHAR(50)
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
+  }
+  TABLE(invite_tokens) {
+    * id : UUID <<PK>>
+    --
+    organization_id : UUID <<FK>>
+    created_by_user_id : UUID <<FK>>
+    * token_hash : VARCHAR(255) <<UNIQUE>>
+    * key_prefix : VARCHAR(10)
+    email : CITEXT
+    max_uses : INTEGER
+    * uses : INTEGER
+    expires_at : TIMESTAMPTZ
+    revoked : BOOLEAN
+    * inserted_at : TIMESTAMPTZ
+    * updated_at : TIMESTAMPTZ
   }
 }
 
-npl_projects ||--o{ npl_tool_sessions : "project_id"
-npl_tool_sessions ||--o{ npl_tool_sessions : "parent_id"
-npl_tool_sessions ||--o{ npl_instructions : "session_id"
-npl_instructions ||--o{ npl_instruction_versions : "instruction_id"
-npl_instructions ||--o{ npl_instruction_embeddings : "instruction_id"
-npl_projects ||--o{ npl_user_personas : "project_id"
-npl_projects ||--o{ npl_user_stories : "project_id"
+users }o--o| versioned_names : "name_id"
+users }o--o| versioned_descriptions : "description_id"
+users ||--o{ user_credentials : "has many"
+users ||--o{ user_sessions : "has many"
+users ||--o{ user_media : "has many"
+users ||--o{ memberships : "belongs to orgs"
+users ||--o{ invite_tokens : "creates"
+user_credentials }o--|| auth_providers : "uses"
+user_credentials ||--o{ user_sessions : "creates"
+user_media }o--|| media : "references"
+organizations ||--o{ memberships : "has members"
+organizations ||--o{ invite_tokens : "scoped to"
 @enduml
 ```
 
-## Enum Types
+## Python MCP DB — table inventory
 
-### npl_element_type
+Schema from `liquibase/changelogs/changeset-001…019, 089–090` (all tables prefixed `npl_` except the prompt-builder/showcase set):
 
-```sql
-CREATE TYPE npl_element_type AS ENUM (
-  'concept', 'section', 'component', 'label', 'example', 'syntax'
-);
-```
+| Domain | Tables |
+|--------|--------|
+| Metadata/NPL content | npl_metadata, npl_component, npl_sections, npl_concepts → [schema/npl-content.md](schema/npl-content.md) |
+| Instructions | npl_instructions, npl_instruction_versions, npl_instruction_embeddings → [schema/instructions.md](schema/instructions.md) |
+| PM (legacy) | npl_projects, npl_user_personas, npl_user_stories → [schema/project-management.md](schema/project-management.md) |
+| Sessions | npl_tool_sessions, npl_generic_sessions, project/session hierarchy (changeset-006, -012) |
+| Tasks | npl_tasks, npl_task_queues, npl_taskers, npl_task_events, npl_task_artifacts |
+| Artifacts | npl_artifacts, npl_artifact_revisions (+ binary payload, changeset-014) |
+| Chat | npl_chat_rooms, npl_chat_room_members, npl_chat_messages, npl_chat_events, npl_chat_notifications |
+| Agents | npl_agent_groups, npl_agent_group_members, npl_agent_pipe_entries |
+| Ops | npl_secrets, npl_tool_calls, npl_tool_errors, npl_llm_calls, npl_reviews, npl_inline_comments |
+| MCP server entities | mcp_prompts, mcp_prompt_versions, mcp_resources, mcp_resource_templates (changeset-019) |
+| Prompt builder / showcase | prompt_builder_configs, prompt_builder_usage, prompt_logs, showcase_entries (changesets 089–090; unprefixed) |
 
-> **Note**: Defined in changeset 001 but not currently referenced as a column type in any table.
+**Conventions**: UUID PKs (`gen_random_uuid()`), `TIMESTAMP`/`TIMESTAMPTZ` with `NOW()` defaults, `updated_at` (never `modified_at`), soft-delete `deleted_at` where applicable. Managed by Liquibase YAML (`liquibase/changelogs/`, config in `liquibase/liquibase.properties`).
 
-## NPL Content Domain
+## Changeset Reference
 
-Tables for storing parsed NPL language elements with vector embeddings for semantic search. Four tables: `npl_metadata` (key-value config), `npl_component` (components with section grouping), `npl_sections` (section definitions with file lists), `npl_concepts` (core concept definitions). All content tables except metadata have `vector(1536)` columns with ivfflat indexes and soft deletes.
+### Backend (`backend/db/changelog/`, master: db.changelog-master.yaml)
 
-→ *See [schema/npl-content.md](schema/npl-content.md) for full column details and indexes*
+| Range | Content |
+|-------|---------|
+| 000–010 | Extensions, enums, seed helper, versioned entities, auth, media, users, orgs, invites → [schema/core-identity.md](schema/core-identity.md) |
+| 011–085 | Webhooks, admin flag, PBAC/ACL, projects, sessions, GitHub, artifacts, chat, reviews, tickets, boards, mock-MCP, personas, instructions, agent pipes, remote access, memory, customers, market, campaigns, LLM models, media providers, pubsub, unicode codex, MCP platform, OAuth AS, marketing, org slugs (082), MCP tool sets (083), browser capture resource types (084), oauth site-approval user nullable (085) → [schema/backend-domains.md](schema/backend-domains.md) |
 
-## Credentials Domain
+### Python MCP (`liquibase/changelogs/`)
 
-### npl_secrets
+| Changeset | Content |
+|-----------|---------|
+| 001–002 | initial setup, npl_secrets |
+| 003–005 | npl_tool_sessions, instructions (+embeddings 008) |
+| 006–007 | projects/session hierarchy, PM tables |
+| 009–010 | npl_tool_errors, npl_tasks |
+| 011–013 | artifacts, generic sessions, chat |
+| 014–018 | artifact binary, agent pipes, taskers, enhanced managers, metrics |
+| 019 | MCP entities (prompts/resources/templates) |
+| 089 | Prompt builder (prompt_builder_configs, prompt_builder_usage) |
+| 090 | Prompt logs + showcase (prompt_logs, showcase_entries) |
 
-Named credential store for API keys and tokens.
+## Ecto migrations
 
-| Column | Type | Nullable | Default | Description |
-|--------|------|----------|---------|-------------|
-| name | VARCHAR(128) | No | — | Primary key (credential name) |
-| value | TEXT | No | — | Credential value |
-| created_at | TIMESTAMP | No | NOW() | Creation time |
-| updated_at | TIMESTAMP | No | NOW() | Last modification |
-
-## Projects Domain
-
-### npl_projects
-
-Project container for scoping sessions, personas, and stories. ID is application-generated (UUID5 deterministic), not auto-generated.
-
-| Column | Type | Nullable | Default | Description |
-|--------|------|----------|---------|-------------|
-| id | UUID | No | — | Primary key (app-generated UUID5) |
-| name | VARCHAR(256) | No | — | Project name (unique) |
-| title | TEXT | Yes | — | Display title |
-| description | TEXT | Yes | — | Project description |
-| created_at | TIMESTAMP | No | NOW() | Creation time |
-| updated_at | TIMESTAMP | No | NOW() | Last modification |
-| deleted_at | TIMESTAMP | Yes | — | Soft delete marker |
-
-**Constraints**: `name` UNIQUE
-
-## Session Domain
-
-### npl_tool_sessions
-
-Agent session tracking scoped to projects, with optional parent hierarchy.
-
-| Column | Type | Nullable | Default | Description |
-|--------|------|----------|---------|-------------|
-| id | UUID | No | gen_random_uuid() | Primary key |
-| project_id | UUID | No | — | FK to npl_projects(id) |
-| parent_id | UUID | Yes | — | Self-FK for session hierarchy |
-| agent | VARCHAR(256) | No | — | Agent identifier |
-| brief | TEXT | No | — | Session purpose |
-| task | VARCHAR(512) | No | — | Task identifier |
-| notes | TEXT | Yes | — | Appended session notes |
-| created_at | TIMESTAMP | No | NOW() | Creation time |
-| updated_at | TIMESTAMP | No | NOW() | Last modification |
-
-**Foreign Keys**: `fk_tool_sessions_project` (project_id) REFERENCES npl_projects(id), `fk_tool_sessions_parent` (parent_id) REFERENCES npl_tool_sessions(id)
-**Constraints**: `uq_npl_tool_sessions_project_agent_task` UNIQUE (project_id, agent, task)
-
-## Instructions Domain
-
-Versioned instruction documents with active version pointer, optionally linked to a session. Three tables: `npl_instructions` (metadata + active version tracking), `npl_instruction_versions` (versioned bodies), `npl_instruction_embeddings` (multi-facet vector embeddings with HNSW index for semantic search).
-
-→ *See [schema/instructions.md](schema/instructions.md) for full column details and indexes*
-
-## Project Management Domain
-
-Tables for user personas and user stories. Supports the feature implementation workflow (idea-to-spec pipeline). Two tables: `npl_user_personas` (15 columns, rich persona profiles with demographics JSONB) and `npl_user_stories` (15 columns, stories with UUID[] persona_ids via GIN index, acceptance criteria, tags). Both use soft deletes with partial indexes.
-
-→ *See [schema/project-management.md](schema/project-management.md) for full column details and indexes*
-
-## Migration History
-
-| Changeset | File | Description |
-|-----------|------|-------------|
-| 001 | changeset-001 | `npl_element_type` enum |
-| 002 | changeset-001 | `npl_metadata` |
-| 003 | changeset-001 | `npl_component` |
-| 004 | changeset-001 | `npl_sections` |
-| 005 | changeset-001 | `npl_concepts` |
-| 006 | changeset-002 | `npl_secrets` |
-| 007 | changeset-003 | `npl_tool_sessions` |
-| 008 | changeset-004 | `npl_instructions` |
-| 009 | changeset-004 | `npl_instruction_versions` |
-| 010 | changeset-006 | `npl_projects` |
-| 011 | changeset-006 | Seed legacy project |
-| 012 | changeset-006 | Alter `npl_tool_sessions` — add project_id, parent_id |
-| 013 | changeset-006 | Alter `npl_instructions` — add session_id |
-| 014 | changeset-007 | `npl_user_personas` |
-| 015 | changeset-007 | `npl_user_stories` |
-| 016 | changeset-008 | `npl_instruction_embeddings` (multi-facet vector search, HNSW index) |
-
-## Design Notes
-
-- **Soft deletes**: NPL content tables and project management tables use `deleted_at` rather than hard deletes
-- **Vector search**: 1536-dimension embeddings on content tables (ivfflat, cosine, 100 lists) and instruction embeddings (HNSW, cosine)
-- **Project scoping**: Sessions are scoped to projects via `project_id` FK; unique constraint is (project_id, agent, task). Instructions optionally linked to sessions via `session_id`
-- **Session hierarchy**: `npl_tool_sessions.parent_id` is a self-FK enabling parent-child session trees
-- **Timestamps**: All tables use `TIMESTAMP WITHOUT TIME ZONE` with `NOW()` defaults — application manages UTC. All tables use `updated_at` as the modification timestamp column
-- **pgvector**: Required extension for `vector(1536)` columns and ivfflat indexes
-- **Array columns**: `npl_user_stories.persona_ids` uses `UUID[]` with GIN index for containment queries; `npl_user_stories.tags` and `npl_instructions.tags` use `TEXT[]`
-- **Partial indexes**: Project management tables use partial indexes on `deleted_at` (WHERE deleted_at IS NULL)
-- **Seed data**: Legacy project (`abde7a0e-fe09-5a67-8e95-dd30da1862a2`, name=`legacy`) seeded by changeset 011 for backfilling pre-scoping sessions
+`backend/priv/repo/migrations/` — minimal, deliberately (Liquibase owns schema): oban tables, MCP scopes/toolsets/endpoint templates/entities, SSO claim codes, oauth client toolsets, clients, org slug uniqueness, browser-capture resource types, prompt builder + prompt logs/showcase (2026-09). Full list in [schema/config-artifacts.md](schema/config-artifacts.md).

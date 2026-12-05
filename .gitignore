@@ -1,11 +1,47 @@
-portfolio-projects/
-worktrees
-__pycache__
-*.pyc
-.DS_Store
-.coverage
-.claude/settings.local.json
-htmlcov 
-.tmp/
-#spike-*/
+# work trees
+staging/
+vendor/
+
+start-app*tar.gz
+# Generated secrets
+start-app*tgz
+.env
 .envrc
+backend/.env
+frontend/.env
+.npmrc
+# OS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Dependencies (if running locally)
+backend/_build/
+backend/deps/
+frontend/node_modules/
+frontend/.next/
+*_crash.dump
+
+# Vendored Mix/JS plugin trees
+plugins/llm/**/_build/
+plugins/llm/**/deps/
+plugins/llm/**/node_modules/
+plugins/llm/**/.elixir_ls/
+
+# Work journal — local only, not tracked
+journal/TODAY*
+journal/TOMORROW*
+
+frontend/cypress/screenshots/
+
+# Canonical worktree placement
+.claude/worktrees/
+backend/_build
+
+# Local agent/release scratch
+.tmp/
+.coverage
+.sp_files.txt

@@ -1,0 +1,8 @@
+# Tobor Locker's dark-native workspace theme.
+# slug stays "style-guide" — it is the data-design-theme value the app renders
+# (see frontend/src/app/layout.tsx) and keeps the generated per-theme CSS path
+# (public/themes/style-guide.css) stable.
+name: "Tobor Locker — Nocturne"
+slug: style-guide
+title: "NoizuPromptLingo"
+description: "A low-glare professional instrument with neutral depth, crisp type, and restrained cyan signal color."

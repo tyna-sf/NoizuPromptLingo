@@ -1,152 +1,122 @@
-# Project Layout
+# Project Layout — NoizuPromptLingo (NPL)
+
+Multi-tenant agent/human collaboration platform ("tobor"): **Elixir Phoenix API** (`backend/`, OTP app `:noizu_prompt_lingua`) + **Python MCP fleet** (`src/npl_mcp`), **Next.js console** (`frontend/`), nginx proxy, satellite TypeScript packages. Product overview: [README.md](../README.md). Architecture detail: [PROJ-ARCH.md](PROJ-ARCH.md).
 
 ```
 NoizuPromptLingo/
-├── src/                            # Application source → [layout/src.md](layout/src.md)
-│   ├── npl_mcp/                    #   Main NPL MCP package
-│   │   ├── agents/                 #     Agent catalog and registry
-│   │   ├── api/                    #     FastAPI REST router
-│   │   ├── artifacts/              #     Versioned artifact CRUD + revisions
-│   │   ├── browser/                #     Web tools: Ping, Screenshot, Download, Rest, Secrets, ToMarkdown, Capture, Checkpoint, Diff, Interact, Report
-│   │   ├── chat/                   #     Chat rooms + messages (REST CRUD)
-│   │   ├── executors/              #     Tasker agent management (stubs)
-│   │   ├── instructions/           #     Instruction management + vector embeddings
-│   │   ├── markdown/               #     Markdown converter, viewer, filters
-│   │   ├── meta_tools/             #     Catalog + discovery: summary/search/definition/help, mcp_discoverable helper, stub_catalog, discoverable_tools, LLM client
-│   │   ├── npl/                    #     NPL syntax parser and loader
-│   │   ├── pipes/                  #     Agent input/output pipe management
-│   │   ├── pm_tools/               #     PRD/story/persona management tools (file + DB)
-│   │   ├── scripts/                #     Shell script wrappers (stubs)
-│   │   ├── sessions/               #     Generic work-session lifecycle
-│   │   ├── skills/                 #     Skill validation tools
-│   │   ├── storage/                #     PostgreSQL async wrapper (asyncpg)
-│   │   ├── tasks/                  #     Task CRUD with status tracking
-│   │   ├── tool_sessions/          #     Tool session and project management
-│   │   ├── web/                    #     FastAPI routes + static assets
-│   │   ├── convention_formatter.py #     NPL convention YAML formatter
-│   │   └── launcher.py             #     CLI entry point with server management
+├── backend/                        # Elixir Phoenix API (Ecto, MCP servers + toolsets/VFS, Guardian auth, TRP client) → [layout/backend.md](layout/backend.md)
+├── src/                            # Python MCP packages → [layout/src.md](layout/src.md)
+│   ├── npl_mcp/                    #   Main NPL MCP package (FastAPI + FastMCP: agents, api, artifacts, browser tools, chat,
+│   │                               #     executors, instructions, markdown, meta_tools, npl parser, orchestration, pipes,
+│   │                               #     pm_tools, scripts, sessions, skills, storage (asyncpg), tasks, tool_sessions,
+│   │                               #     web, launcher.py)
 │   ├── npl_persona/                #   Persona simulation CLI (analysis, journal, knowledge, teams, templates)
 │   └── mcp.py                      #   Minimal FastMCP hello-world server
 ├── frontend/                       # Next.js web UI (React/TypeScript/Tailwind)
-│   ├── app/                        #   App router (layout, page, globals)
-│   ├── components/                 #   React components
-│   │   ├── modals/                 #     QuickCreateModal (global create flow)
-│   │   ├── primitives/             #     Tokens: Button/Input/Toast/Badge/… (30+ components)
-│   │   ├── composites/             #     FilterBar/DetailHeader/ListRow/TabBar
-│   │   ├── forms/                  #     SearchBox/FilterListbox
-│   │   └── shell/                  #     AppShell/TopBar/Sidebar/CommandPalette
-│   ├── lib/                        #   API client + utilities
-│   │   ├── api/                    #     Facade + hybrid/rest/mock impls + types
-│   │   └── utils/                  #     format, badges, focusRing helpers
-│   ├── package.json                #   Node dependencies
-│   └── tsconfig.json               #   TypeScript config
-├── tests/                          # Test suites → [layout/tests.md](layout/tests.md)
-│   ├── conftest.py                 #   Shared fixtures (_mcp_app session scope, cache clearing)
-│   └── 35 test files               #   Unit/integration/e2e (catalog, browser, markdown, PM, sessions, etc.)
+│   ├── src/                        #   App router code (app/, components/, config/, context/, hooks/, i18n/, lib/, types/)
+│   ├── packages/npl-queue-board    #   Shared internal component package
+│   ├── cypress/ + e2e/             #   Cypress + Playwright E2E suites
+│   ├── legacy-app/                 #   Archived prior frontend
+│   ├── docs/                       #   Frontend-scoped docs (PROJ-LAYOUT.md, layout/)
+│   └── package.json · next.config.ts · playwright/cypress configs
+├── browser-controller/             # TypeScript browser automation service (Playwright; Dockerfile + install.sh)
+├── remote-access-client/           # TypeScript remote-access tunnel client (Dockerfile + install.sh + scripts/)
+├── local-mcp/                      # TypeScript local MCP helper (tools/, lib/)
+├── tests/                          # Python test suites → [layout/tests.md](layout/tests.md)
 ├── docs/                           # Documentation → [layout/docs.md](layout/docs.md)
-│   ├── arch/                       #   Architecture docs
-│   ├── agents/                     #   Agent-specific documentation
-│   ├── claude/                     #   Claude Code tooling docs
-│   ├── layout/                     #   Layout detail files (src, tests, docs, etc.)
-│   ├── reference/                  #   Reference docs (MCP, FastMCP, skills)
-│   ├── schema/                     #   Schema detail files (instructions, PM, NPL)
-│   ├── pending/                    #   Docs pending integration
-│   ├── prior-version/              #   Archived docs from prior version
-│   ├── PROJ-ARCH.md                #   High-level architecture
-│   ├── PROJ-LAYOUT.md              #   This file
-│   ├── PROJ-SCHEMA.md              #   Database schema documentation
-│   └── winnower-design.md          #   Winnower agent design document
-├── project-management/             # Planning & specs → [layout/project-management.md](layout/project-management.md)
-│   ├── personas/                   #   Persona definitions with index.yaml
-│   ├── user-stories/               #   147 user stories with index.yaml
-│   ├── PRDs/                       #   Product requirement documents (PRD-001–017)
-│   └── TODO/                       #   Backlog items
-├── conventions/                    # NPL convention YAML definitions (source of truth for NPLSpec + load_npl)
+│   ├── arch/ · schema/ · layout/ · agents/ · claude/ · reference/ · testing/ · howto/
+│   ├── pending/ · prior-version/
+│   ├── PROJ-LAYOUT.md              #   This file (+ .summary.md)
+│   ├── PROJ-ARCH.md                #   Architecture (+ .summary.md)
+│   ├── PROJ-SCHEMA.md              #   Schema doc (+ .summary.md)
+│   └── PROJ-STATUS.md · FEATURE-PARITY-AUDIT.md · features-grid.md · REMOTE-ACCESS-TUNNEL-DESIGN.md · winnower-design.md
+├── project-management/             # Planning & specs (personas, stories, PRDs, reviews, screens, components) → [layout/project-management.md](layout/project-management.md)
+├── conventions/                    # NPL convention YAML (source of truth for NPLSpec + NPLLoad):
+│                                   #   syntax, declarations, directives, prefixes, prompt-sections,
+│                                   #   special-sections, pumps, npl.yaml
 ├── npl/                            # Generated NPL artifacts (npl-full.md rendered from conventions/)
-├── agents/                         # Agent definitions (30+ agents: TDD, taskers, persona, coordinator, etc.)
-├── commands/                       # Claude Code slash commands (14 commands)
+├── agents/                         # Agent definitions (30+ core agents, additional-agents/, skeleton/)
+├── commands/                       # Claude Code slash commands
 ├── sub-agent-prompts/              # Reusable prompts for parallel agent spawning
-├── scripts/                        # Operational scripts (port forwarding, etc.)
-├── gh-pages                        # GitHub Pages submodule (static site)
-├── liquibase/                      # Database migrations (Liquibase YAML changelogs)
-│   ├── changelogs/                 #   Migration changesets (001–017)
-│   ├── liquibase.properties        #   Connection config (gitignored)
-│   └── liquibase.properties.example#   Template for local setup
-├── docker/                         # Docker configuration
-│   └── postgres-init/              #   PostgreSQL init scripts
-├── tools/                          # Utility scripts (git_tree, git_dump, markdown, validators)
-├── worktrees/                      # Git worktrees (gitignored, extended workspace)
-│   ├── main/                       #   Main branch with full NPL framework
-│   ├── npl-update/                 #   Update worktree
-│   ├── redo/                       #   Redo worktree
-│   └── take-3/                     #   Take-3 worktree
-├── .claude/                        # Claude Code configuration
-│   ├── agents/                     #   Agent definitions (symlinks + local)
-│   ├── commands/                   #   Slash command definitions
-│   ├── worktrees/                  #   Claude Code worktree state
-│   └── settings.local.json         #   Local settings (gitignored)
-├── .prd/                           # PRD workspace
-├── .tmp/                           # Temporary/scratch files (gitignored)
-├── .envrc                          # direnv — loads environment
-├── .gitmodules                     # Git submodule definitions (gh-pages)
-├── .mise.toml                      # mise task runner configuration
-├── .python-version                 # Python version (3.13)
-├── .tool-versions                  # Tool version management
-├── debug-command.sh                # Debug/diagnostic shell script
-├── docker-compose.yaml             # Local dev services (PostgreSQL)
-├── package-lock.json               # Node package lock (frontend deps)
-├── pyproject.toml                  # Project metadata and dependencies
-├── uv.lock                         # Dependency lock file
-├── CLAUDE.md                       # Claude Code instructions
-├── LICENSE                         # Project license
-└── README.md                       # Start here
+├── design/                         # Theme system: 8 NPL themes (aurora, blueprint, brutalist, editorial,
+│                                   #   meridian, minimal, nocturne, prism) — treatise/conformance docs + theme YAML,
+│                                   #   theme-style-guide, THEMES.md, asset-prompts/
+├── deploy & runtime
+│   ├── charts/npl-mcp/             # Legacy Helm chart location (npl-mcp)
+│   ├── helm/                       # Helm charts: npl-mcp/, start-app/ (values-sandbox.yaml)
+│   ├── docker/postgres-init/       # PostgreSQL init scripts
+│   ├── nginx/                      # Reverse proxy (nginx.conf + Dockerfile)
+│   ├── sandbox/                    # Sandbox image support (supervisord.conf, smb.conf, entrypoint)
+│   ├── docker-compose.yaml         # Base stack (PostgreSQL at localhost:5111, backend, frontend, nginx)
+│   ├── docker-compose.dev.yaml · .override.yaml · .ci.yaml · .sandbox.yaml
+│   ├── Dockerfile · Dockerfile.sandbox
+│   └── Makefile                    # Build/task automation (init, build, run, migrate, regen, sandbox targets)
+├── liquibase/                      # DB migrations — Python MCP DB (changelogs/ 001–019 + 089–090; 005 gap; liquibase.properties.example)
+├── tools/                          # Utility scripts (git_tree/git_dump, markdown, validators/, lib/)
+├── scripts/                        # Operational scripts (gen-env.sh, remote-access cert minting, port-forward)
+├── marketing/                      # Marketing copy (promptlingo/positioning.md)
+├── gh-pages                        # GitHub Pages submodule (static site, branch: gh-pages)
+├── .claude/ · .agents/ · .codex/   # Agent harness configs (agents/, commands/, skills symlinks)
+├── .claude-plugin/ · .grok-plugin/ # Plugin marketplace manifests (Claude / Grok)
+├── .github/workflows/ci.yml        # CI workflow
+├── .dockerignore · .gitignore · .gitmodules
+├── .mise.toml · .python-version · .tool-versions   # mise + Python 3.13 toolchain
+├── .env.example                    # Env template → copy to .env (root), backend/.env, frontend/.env via `make init`
+├── .env                            # Generated env file (gitignored)
+├── AGENTS.md · CLAUDE.md           # Agent instructions (Codex mirror / Claude Code)
+├── INSTALL.md · INTEGRATION-NOTES.md · RESUME.md · README.md
+├── pyproject.toml · uv.lock        # Python package + lock (console scripts — see table below)
+├── package-lock.json               # Root Node lock
+├── debug-command.sh · ignore.test-it.md · work-overhaul.md · wip.json · LICENSE
+└── staging/                        # Local worktrees (gitignored, not part of repo)
 ```
 
-## Key Entry Points
+## Nested layout docs
 
-| File | Description |
-|------|-------------|
-| `src/npl_mcp/launcher.py` | CLI entry point — server management, PID files, Uvicorn |
-| `src/mcp.py` | Minimal FastMCP server with single `hello` tool (for experiments) |
-| `frontend/app/page.tsx` | Next.js web UI entry page |
+| Area | Path |
+|------|------|
+| Backend tree | [backend/docs/PROJ-LAYOUT.md](../../backend/docs/PROJ-LAYOUT.md) |
+| Backend detail | [layout/backend.md](layout/backend.md) |
+| Frontend tree | [frontend/docs/PROJ-LAYOUT.md](../../frontend/docs/PROJ-LAYOUT.md) |
+| Python `src/` | [layout/src.md](layout/src.md) |
 
 ## Console Scripts
 
 | Script | Module | Description |
 |--------|--------|-------------|
 | `npl-mcp` | `npl_mcp.launcher:main` | Run the full NPL MCP server |
+| `npl-docs-regen` | `npl_mcp.docs_regen:main` | Regenerate `npl/npl-full.md` from `conventions/` |
+| `npl-tmlanguage` | `npl_mcp.scripts.tmlanguage:main` | Generate TextMate grammar for NPL syntax |
+| `git-dump` | `tools.git_dump:main` | Dump repo file contents (LLM context packaging) |
+| `git-tree` | `tools.git_tree:main` | Print tracked-file tree |
+| `2md` | `tools.convert_to_markdown:main` | Convert documents to markdown |
+| `md-view` | `tools.md_view:main` | Filtered markdown viewer |
+| `view-md` | `tools.view_md:main` | Markdown viewer (alternate entry) |
 
 ## Configuration Files Requiring Setup
 
 | File | Action |
 |------|--------|
-| `.envrc` | Run `direnv allow` to load environment |
-| `liquibase/liquibase.properties` | Copy from `.example`, configure DB connection |
-| `docker-compose.yaml` | `docker compose up -d` for PostgreSQL at localhost:5111 |
+| `.env` (+ `backend/.env`, `frontend/.env`) | `make init` from `.env.example` (all gitignored) |
+| `liquibase/liquibase.properties` | From `liquibase.properties.example`; connection config (gitignored) |
+| `frontend/.npmrc` | From `.npmrc.template` if using GitHub Packages (`@noizu/styleguide`) |
 
-## Agent Definitions
+## Common Make targets
 
-Agents defined in `agents/` (mirrored in `.claude/agents`):
+| Command | Purpose |
+|---------|---------|
+| `make init` | Generate env files with secrets |
+| `make build` / `make run` | Build images / start stack (nginx `:8080`) |
+| `make run-dev` / `make stop-dev` | Hot-reload compose |
+| `make migrate` | Liquibase changelogs |
+| `make regen` | Theme YAML → design-system CSS |
+| `make downloads-package` | Bundle local-mcp / browser-controller / remote-access-client into `backend/priv/static/downloads` |
+| `make sandbox` / `make run-sandbox` | Combined sandbox image + Samba |
 
-| Category | Agents | Purpose |
-|----------|--------|---------|
-| TDD Pipeline | `npl-idea-to-spec`, `npl-prd-editor`, `npl-tdd-tester`, `npl-tdd-coder`, `npl-tdd-debugger` | Feature specification through implementation |
-| Taskers | `npl-tasker`, `npl-tasker-haiku/fast/sonnet/opus/ultra` | Task execution at various cost/capability levels |
-| Authoring | `npl-author`, `npl-marketing-writer`, `npl-technical-writer` | Content generation and NPL prompt authoring |
-| Analysis | `npl-winnower`, `npl-gopher-scout`, `npl-thinker`, `npl-grader` | Code exploration, reasoning, validation |
-| Persona | `npl-persona`, `npl-persona-manager` | Character simulation and persona management |
-| Coordination | `npl-project-coordinator`, `npl-prd-manager` | Task orchestration and PRD lifecycle |
-| Domain | `npl-sql-architect`, `npl-build-master`, `npl-cpp-modernizer`, `npl-perf-profiler`, `npl-threat-modeler` | Specialized domain expertise |
-| Other | `npl-fim`, `npl-templater`, `nimps` | Visualization, template management |
+## Runtime topology
 
-## Generated Directories (gitignored)
+External `lets-go_default` network (shared Postgres/Redis). Nginx on `$PORT` (default 8080):
 
-| Directory | Purpose |
-|-----------|---------|
-| `.venv/` | Virtual environment created by `uv sync` |
-| `.tmp/` | Temporary files for agent work and scratch |
-| `htmlcov/` | HTML coverage reports from pytest-cov |
-| `.pytest_cache/` | pytest cache |
-| `.ruff_cache/` | Ruff linting cache |
-| `.coverage` | pytest coverage data file |
-| `frontend/.next/` | Next.js build output |
+- `/api/*`, `/health`, MCP/WebSocket → backend `:4000`
+- `/_next/webpack-hmr` → frontend HMR
+- `/*` → frontend `:3000`

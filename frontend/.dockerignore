@@ -1,0 +1,25 @@
+.next/
+node_modules/
+# Leftover Phoenix/static console — Next would compile root app/ instead of src/app.
+app/
+legacy-app/
+out/
+build/
+.git
+.gitignore
+Dockerfile
+.dockerignore
+*.pem
+.env*
+.npmrc
+.DS_Store
+npm-debug.log*
+src/app/styleguide/
+# Non-runtime noise — keep build context stable / small
+docs/
+e2e/
+playwright.config.*
+playwright-report/
+test-results/
+*.md
+!README.md

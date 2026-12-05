@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Prompt Lingo">
+  <rect width="64" height="64" rx="12" fill="#111111"/>
+  <path d="M16 48V16h24" fill="none" stroke="#f4efe6" stroke-width="5" stroke-linecap="square"/>
+  <path d="M48 16v32H24" fill="none" stroke="#c23b22" stroke-width="5" stroke-linecap="square"/>
+</svg>
